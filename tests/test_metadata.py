@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from cbws.sdk.auth import _http, metadata
-from cbws.sdk.auth.errors import CredentialsError
+from cbws.sdk.auth.errors import CredentialsError, TokenError
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -58,3 +58,21 @@ def test_not_found_means_no_service_account(monkeypatch: pytest.MonkeyPatch) -> 
     answer(monkeypatch, _http.Response(404, "text/plain", b"not found"))
     with pytest.raises(CredentialsError, match="no service account attached"):
         metadata.fetch([])
+
+
+def test_metadata_requests_bypass_the_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, _http.Response(200, "text/plain", b"x"))
+    metadata.fetch([])
+    metadata.project_name()
+    assert [c["direct"] for c in calls] == [True, True]
+
+
+def test_project_name_is_asked_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = answer(monkeypatch, _http.Response(500, "text/plain", b"unavailable"))
+    with pytest.raises(TokenError):
+        metadata.project_name()
+    answer(monkeypatch, _http.Response(200, "text/plain", b"example-project\n"))
+    assert metadata.project_name() == "example-project"
+    calls = answer(monkeypatch, _http.Response(200, "text/plain", b"other"))
+    assert metadata.project_name() == "example-project"
+    assert calls == [], "a known project is not asked again"

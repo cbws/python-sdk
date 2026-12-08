@@ -37,7 +37,7 @@ def on_cbws() -> bool:
     move while a process runs.
     """
     try:
-        return _http.request(PROBE_URL, timeout=2.0).status == 200
+        return _http.request(PROBE_URL, timeout=2.0, direct=True).status == 200
     except _http.TransportError:
         return False
 
@@ -58,7 +58,7 @@ def fetch(
     # so JSON is named there as well as in Accept.
     url = request_url(scopes)
     response = _http.request_with_retry(
-        url, headers={"Accept": JSON, "Content-Type": JSON}, attempt_timeout=5.0
+        url, headers={"Accept": JSON, "Content-Type": JSON}, attempt_timeout=5.0, direct=True
     )
     body = response.body.decode(errors="replace")
     if response.status == 404:
@@ -91,8 +91,12 @@ def token_source(scopes: Sequence[str]) -> ReuseTokenSource:
     return ReuseTokenSource(lambda: fetch(scopes))
 
 
+@functools.lru_cache(maxsize=1)
 def project_name() -> str:
-    response = _http.request_with_retry(PROJECT_NAME_URL, attempt_timeout=5.0)
+    """Names the project of the machine. A machine never changes project, so
+    the answer is asked once per process; a failure is not kept and is asked
+    again."""
+    response = _http.request_with_retry(PROJECT_NAME_URL, attempt_timeout=5.0, direct=True)
     body = response.body.decode(errors="replace").strip()
     if response.status != 200:
         raise TokenError(PROJECT_NAME_URL, response.status, body)

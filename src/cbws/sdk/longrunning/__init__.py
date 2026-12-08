@@ -53,12 +53,9 @@ def wait(
             if remaining <= 0:
                 raise TimeoutError(f"operation {name} is not done after {timeout} seconds")
             server_timeout = min(server_timeout, remaining)
-        request = operations_pb2.WaitOperationRequest(
-            name=name,
-            timeout=duration_pb2.Duration(
-                seconds=int(server_timeout), nanos=int((server_timeout % 1) * 1e9)
-            ),
-        )
+        wait_for = duration_pb2.Duration()
+        wait_for.FromNanoseconds(round(server_timeout * 1e9))
+        request = operations_pb2.WaitOperationRequest(name=name, timeout=wait_for)
         try:
             operation: operations_pb2.Operation = stub.WaitOperation(
                 request, timeout=server_timeout + CLIENT_MARGIN

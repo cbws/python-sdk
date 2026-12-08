@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from cbws.sdk.auth import cli, metadata, service_account
+from cbws.sdk.auth import cli, external_account, metadata, service_account
 from cbws.sdk.auth.errors import CredentialsError
 from cbws.sdk.auth.token import StaticTokenSource, Token, TokenSource
 
@@ -22,7 +22,7 @@ CREDENTIALS_ENV_VAR = "CBWS_CREDENTIALS"
 # The older spelling, still read for setups that set only it.
 LEGACY_CREDENTIALS_ENV_VAR = "CLOUDBEAR_CREDENTIALS"
 
-EXTERNAL_ACCOUNT_TYPE = "external_account"
+EXTERNAL_ACCOUNT_TYPE = external_account.CONFIG_TYPE
 
 
 def well_known_file() -> Path:
@@ -34,6 +34,7 @@ class Kind(enum.Enum):
     SERVICE_ACCOUNT_KEY = "service_account_key"
     CLI = "cli"
     METADATA = "metadata"
+    EXTERNAL_ACCOUNT = "external_account"
 
 
 def _no_project() -> str:
@@ -45,8 +46,9 @@ class Credentials:
     token_source: TokenSource
     kind: Kind
     # The project the credentials belong to: the project named in a service
-    # account key, or the project of the machine whose metadata endpoint
-    # mints the tokens. Credentials not bound to a project, such as a user's
+    # account key, the project of the machine whose metadata endpoint mints
+    # the tokens, or the project of an external account's impersonated
+    # account or pool. Credentials not bound to a project, such as a user's
     # CLI login, give an empty name. It is a callable because the metadata
     # endpoint has to be asked, and a caller that never wants the project
     # should not pay for that.
@@ -60,7 +62,8 @@ def from_json(data: str | bytes, scopes: Sequence[str] = ()) -> Credentials:
     """Builds credentials from the contents of a credentials file.
 
     The type field selects the kind: a service account key is
-    "service_account" or has no type.
+    "service_account" or has no type, and an external account configuration
+    is "external_account".
     """
     try:
         header = json.loads(data)
@@ -69,9 +72,7 @@ def from_json(data: str | bytes, scopes: Sequence[str] = ()) -> Credentials:
     kind = header.get("type", "") if isinstance(header, dict) else None
 
     if kind == EXTERNAL_ACCOUNT_TYPE:
-        raise CredentialsError(
-            "external account credentials are not supported by the Python SDK yet"
-        )
+        return from_external_account(external_account.Config.from_dict(header), scopes)
     if kind not in ("", service_account.KEY_TYPE):
         raise CredentialsError(
             f"credentials have type {kind!r}, expected {service_account.KEY_TYPE!r} "
@@ -96,6 +97,18 @@ def from_file(path: str | os.PathLike[str], scopes: Sequence[str] = ()) -> Crede
 
 def from_access_token(access_token: str) -> Credentials:
     return Credentials(StaticTokenSource(Token(access_token)), Kind.ACCESS_TOKEN)
+
+
+def from_external_account(
+    config: external_account.Config, scopes: Sequence[str] = ()
+) -> Credentials:
+    """Builds credentials from an external account configuration, such as
+    one whose subject token a SubjectTokenSupplier provides in code."""
+    return Credentials(
+        token_source=external_account.token_source(config, scopes),
+        kind=Kind.EXTERNAL_ACCOUNT,
+        project_name=config.project_name,
+    )
 
 
 def find_default(scopes: Sequence[str] = ()) -> Credentials:

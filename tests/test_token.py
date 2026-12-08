@@ -1,10 +1,36 @@
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from cbws.sdk.auth.token import ReuseTokenSource, Token
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_reuse_source_fetches_once_for_concurrent_callers() -> None:
+    fetches = 0
+    start = threading.Barrier(8)
+
+    def fetch() -> Token:
+        nonlocal fetches
+        fetches += 1
+        time.sleep(0.05)  # long enough for every caller to arrive meanwhile
+        return Token("shared", expiry=datetime.now(timezone.utc) + timedelta(minutes=5))
+
+    source = ReuseTokenSource(fetch)
+
+    def call() -> str:
+        start.wait()
+        return source.token().access_token
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        tokens = list(pool.map(lambda _: call(), range(8)))
+
+    assert tokens == ["shared"] * 8
+    assert fetches == 1
 
 
 def test_token_without_expiry_is_valid() -> None:

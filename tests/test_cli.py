@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from cbws.sdk.auth.errors import CredentialsError
     ("value", "expected"),
     [
         ("2026-03-04T05:06:07Z", datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone.utc)),
+        ("2026-03-04T05:06:07z", datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone.utc)),
         (
             "2026-03-04T05:06:07.123456789Z",
             datetime(2026, 3, 4, 5, 6, 7, 123456, tzinfo=timezone.utc),
@@ -66,6 +68,13 @@ def test_load_reads_the_stored_token(tmp_path: Path) -> None:
 
 def test_missing_file_is_not_logged_in(tmp_path: Path) -> None:
     assert cli.load(tmp_path / "absent.yaml") is None
+
+
+def test_path_that_is_not_a_regular_file_is_not_logged_in(tmp_path: Path) -> None:
+    assert cli.load(tmp_path) is None
+    fifo = tmp_path / "fifo.yaml"
+    os.mkfifo(fifo)
+    assert cli.load(fifo) is None, "reading a FIFO would block"
 
 
 def test_file_without_token_is_not_logged_in(tmp_path: Path) -> None:

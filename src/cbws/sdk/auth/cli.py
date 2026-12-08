@@ -13,6 +13,7 @@ CLI command refreshes it.
 from __future__ import annotations
 
 import os
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -41,11 +42,13 @@ def config_files() -> list[Path]:
 def load(path: Path) -> Token | None:
     """Reads the stored token, or None when the CLI is not logged in there.
 
-    A file that is not there and a file holding no token both mean the CLI
-    is not logged in, which is a reason to try the next source rather than
-    to fail.
+    A file that is not there, a path that is not a regular file and a file
+    holding no token all mean the CLI is not logged in, which is a reason to
+    try the next source rather than to fail. Reading a FIFO would block.
     """
     try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
         raw: Any = yaml.safe_load(path.read_text())
     except FileNotFoundError:
         return None

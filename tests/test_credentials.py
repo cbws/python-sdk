@@ -89,6 +89,26 @@ def test_key_without_type_is_a_service_account_key(key_json: dict[str, str]) -> 
     assert auth.from_json(json.dumps(key_json)).kind is Kind.SERVICE_ACCOUNT_KEY
 
 
-def test_external_account_is_refused_clearly() -> None:
-    with pytest.raises(auth.CredentialsError, match="not supported by the Python SDK yet"):
-        auth.from_json('{"type": "external_account"}')
+def test_credentials_env_var_reads_an_external_account(
+    monkeypatch: pytest.MonkeyPatch, isolated: Path
+) -> None:
+    config = isolated / "external.json"
+    config.write_text(
+        json.dumps(
+            {
+                "type": "external_account",
+                "audience": "projects/ci/workloadIdentityPools/gitlab/providers/main",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "credential_source": {"file": str(isolated / "token")},
+            }
+        )
+    )
+    monkeypatch.setenv("CBWS_CREDENTIALS", str(config))
+    found = auth.find_default()
+    assert found.kind is Kind.EXTERNAL_ACCOUNT
+    assert found.project_name() == "ci"
+
+
+def test_unknown_credentials_type_is_refused() -> None:
+    with pytest.raises(auth.CredentialsError, match="expected 'service_account'"):
+        auth.from_json('{"type": "authorized_user"}')

@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import os
-import platform
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import grpc
 
-from cbws.sdk import __version__
+from cbws.sdk._useragent import API_CLIENT, API_CLIENT_HEADER, user_agent
 from cbws.sdk.auth.credentials import Credentials, resolve
 from cbws.sdk.auth.token import TokenSource
 
-API_CLIENT_HEADER = "x-cbws-api-client"
-SDK = f"python-cbws/{__version__}"
-API_CLIENT = f"lang-python/{platform.python_version()} {SDK} grpc/{grpc.__version__}"
+__all__ = ["API_CLIENT", "API_CLIENT_HEADER", "ClientOptions", "create_channel", "user_agent"]
 
 
 @dataclass
@@ -58,11 +55,6 @@ class _TokenAuth(grpc.AuthMetadataPlugin):  # type: ignore[misc]
             ),
             None,
         )
-
-
-def user_agent(app: str) -> str:
-    app = app.strip()
-    return f"{app} {SDK}" if app else SDK
 
 
 def create_channel(

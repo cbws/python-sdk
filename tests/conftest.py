@@ -33,6 +33,7 @@ def isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     metadata.on_cbws.cache_clear()
+    metadata.project_name.cache_clear()
     monkeypatch.setattr(metadata, "on_cbws", lambda: False)
     return home
 
