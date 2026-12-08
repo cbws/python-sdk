@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from types import TracebackType
 
@@ -94,19 +95,42 @@ class Client:
         machine_id: str,
         machine: machine_pb2.Machine,
         timeout: float | None = None,
+        idempotency_key: str | None = None,
     ) -> machine_pb2.Machine:
-        """Creates a machine, waits until it is created, and returns it."""
+        """Creates a machine, waits until it is created, and returns it.
+
+        idempotency_key is a UUID that identifies the request; a retry with
+        the same key returns the first operation instead of creating the
+        machine again. Without one, a new key is generated.
+        """
         operation = self.compute.CreateMachine(
             compute_pb2.CreateMachineRequest(
                 parent=self.parent, machine_id=machine_id, machine=machine
-            )
+            ),
+            metadata=_idempotency(idempotency_key),
         )
         done = longrunning.wait(self.operations, operation.name, timeout)
         return longrunning.result(done, machine_pb2.Machine())
 
-    def delete_machine(self, machine_id: str, timeout: float | None = None) -> None:
-        """Deletes a machine and waits until it is gone."""
+    def delete_machine(
+        self,
+        machine_id: str,
+        timeout: float | None = None,
+        idempotency_key: str | None = None,
+    ) -> None:
+        """Deletes a machine and waits until it is gone. idempotency_key is
+        as for create_machine."""
         operation = self.compute.DeleteMachine(
-            compute_pb2.DeleteMachineRequest(name=self.machine_name(machine_id))
+            compute_pb2.DeleteMachineRequest(name=self.machine_name(machine_id)),
+            metadata=_idempotency(idempotency_key),
         )
         longrunning.wait(self.operations, operation.name, timeout)
+
+
+# Compute refuses a request that changes a machine unless it carries this
+# header with a UUID.
+IDEMPOTENCY_KEY_HEADER = "idempotency-key"
+
+
+def _idempotency(key: str | None) -> tuple[tuple[str, str], ...]:
+    return ((IDEMPOTENCY_KEY_HEADER, key or str(uuid.uuid4())),)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from concurrent import futures
 from typing import Any
@@ -21,6 +22,7 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
         self.machines: dict[str, machine_pb2.Machine] = {}
         self.operations: dict[str, operations_pb2.Operation] = {}
         self.list_requests: list[compute_pb2.ListMachinesRequest] = []
+        self.idempotency_keys: list[str] = []
 
     def ListMachines(self, request: Any, context: Any) -> compute_pb2.ListMachinesResponse:  # noqa: N802
         self.list_requests.append(request)
@@ -37,7 +39,19 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
             context.abort(grpc.StatusCode.NOT_FOUND, f"{request.name} not found")
         return self.machines[request.name]
 
+    def _require_idempotency_key(self, context: Any) -> None:
+        # The real service refuses a change without a UUID in this header.
+        key = dict(context.invocation_metadata()).get("idempotency-key", "")
+        try:
+            uuid.UUID(key)
+        except ValueError:
+            context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "provide Idempotency-Key header with UUID"
+            )
+        self.idempotency_keys.append(key)
+
     def CreateMachine(self, request: Any, context: Any) -> operations_pb2.Operation:  # noqa: N802
+        self._require_idempotency_key(context)
         machine = machine_pb2.Machine()
         machine.CopyFrom(request.machine)
         machine.name = f"{request.parent}/machines/{request.machine_id}"
@@ -48,6 +62,7 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
         return self._operation(f"operations/create-{request.machine_id}", response)
 
     def DeleteMachine(self, request: Any, context: Any) -> operations_pb2.Operation:  # noqa: N802
+        self._require_idempotency_key(context)
         self.machines.pop(request.name, None)
         return self._operation(
             f"operations/delete-{request.name.rsplit('/', 1)[-1]}", any_pb2.Any()
@@ -127,6 +142,17 @@ def test_delete_machine_waits_for_the_operation(
     client.delete_machine("web")
     assert client.get_machine("web") is None
     assert server[1].waits == 2
+
+
+def test_changes_carry_an_idempotency_key(
+    client: Client, server: tuple[FakeCompute, FakeOperations, grpc.Channel]
+) -> None:
+    key = "0f6a6a43-7c7e-4b39-9d4c-222222222222"
+    client.create_machine("web", machine_pb2.Machine(type="g2.1"), idempotency_key=key)
+    client.delete_machine("web")
+    given, generated = server[0].idempotency_keys
+    assert given == key
+    assert generated != key, "a key the caller did not give is generated per request"
 
 
 def test_project_defaults_to_the_credentials(
