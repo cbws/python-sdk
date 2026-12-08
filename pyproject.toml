@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cbws-sdk"
+description = "CBWS SDK for Python"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{ name = "CBWS", email = "cbws@cbws.xyz" }]
+# The same floor as the generated code every client here is built on.
+requires-python = ">=3.9"
+dynamic = ["version"]
+dependencies = [
+    "cbws-grpc>=0.160.0",
+    "grpcio>=1.78.1",
+    "googleapis-common-protos>=1.69.2",
+    "PyJWT>=2.8",
+    "cryptography>=42",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "mypy>=1.10", "ruff>=0.5", "types-PyYAML", "types-protobuf"]
+
+[project.urls]
+Source = "https://github.com/cbws/python-sdk"
+
+[tool.hatch.version]
+source = "vcs"
+
+# The public tree a release is checked in has no git history, so its version
+# cannot come from a tag there.
+[tool.hatch.version.raw-options]
+fallback_version = "0.0.0"
+
+[tool.hatch.build.targets.wheel]
+# cbws is a namespace shared with the generated code, so it must not gain an
+# __init__.py here.
+packages = ["src/cbws"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+# No python_version: mypy no longer checks against 3.9, and ruff's target
+# already refuses syntax 3.9 lacks.
+[tool.mypy]
+strict = true
+mypy_path = "src"
+namespace_packages = true
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+# The generated code has stubs but no py.typed marker yet.
+module = ["cbws.compute.*", "google.longrunning.*", "grpc.*"]
+ignore_missing_imports = true

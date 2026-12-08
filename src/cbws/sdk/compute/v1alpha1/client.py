@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from types import TracebackType
+
+import grpc
+from cbws.compute.v1alpha1 import compute_pb2, compute_pb2_grpc, machine_pb2
+from google.longrunning import operations_pb2_grpc
+
+from cbws.sdk import longrunning
+from cbws.sdk.transport import ClientOptions, create_channel
+
+DEFAULT_ENDPOINT = "compute.cbws.cloud:443"
+DEFAULT_SCOPES = ("cbws.compute",)
+
+
+class Client:
+    """Manages the machines of one project.
+
+    The project defaults to the one the credentials belong to, which a
+    service account key and the metadata endpoint name and a CLI login does
+    not. The generated stubs stay reachable as compute and operations, for
+    the methods this client does not wrap.
+    """
+
+    def __init__(self, project: str = "", options: ClientOptions | None = None) -> None:
+        self._options = options or ClientOptions()
+        self._channel, credentials = create_channel(DEFAULT_ENDPOINT, DEFAULT_SCOPES, self._options)
+        if not project and credentials is not None:
+            project = credentials.project_name()
+        if not project:
+            raise ValueError("no project given, and the credentials do not name one")
+        self.project = project
+        self.compute = compute_pb2_grpc.ComputeServiceStub(self._channel)
+        self.operations = operations_pb2_grpc.OperationsStub(self._channel)
+
+    def close(self) -> None:
+        # A channel the caller supplied is the caller's to close.
+        if self._options.channel is None:
+            self._channel.close()
+
+    def __enter__(self) -> Client:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    @property
+    def parent(self) -> str:
+        return f"projects/{self.project}"
+
+    def machine_name(self, machine_id: str) -> str:
+        return f"{self.parent}/machines/{machine_id}"
+
+    def list_machines(self, page_size: int = 0) -> Iterator[machine_pb2.Machine]:
+        """Yields every machine of the project, fetching pages as needed."""
+        page_token = ""
+        while True:
+            response = self.compute.ListMachines(
+                compute_pb2.ListMachinesRequest(
+                    parent=self.parent, page_size=page_size, page_token=page_token
+                )
+            )
+            yield from response.machines
+            page_token = response.next_page_token
+            if not page_token:
+                return
+
+    def get_machine(self, machine_id: str) -> machine_pb2.Machine | None:
+        """Returns the machine, or None when the project has no such machine."""
+        try:
+            machine: machine_pb2.Machine = self.compute.GetMachine(
+                compute_pb2.GetMachineRequest(name=self.machine_name(machine_id))
+            )
+        except grpc.RpcError as err:
+            if err.code() == grpc.StatusCode.NOT_FOUND:
+                return None
+            raise
+        return machine
+
+    def create_machine(
+        self,
+        machine_id: str,
+        machine: machine_pb2.Machine,
+        timeout: float | None = None,
+    ) -> machine_pb2.Machine:
+        """Creates a machine, waits until it is created, and returns it."""
+        operation = self.compute.CreateMachine(
+            compute_pb2.CreateMachineRequest(
+                parent=self.parent, machine_id=machine_id, machine=machine
+            )
+        )
+        done = longrunning.wait(self.operations, operation.name, timeout)
+        return longrunning.result(done, machine_pb2.Machine())
+
+    def delete_machine(self, machine_id: str, timeout: float | None = None) -> None:
+        """Deletes a machine and waits until it is gone."""
+        operation = self.compute.DeleteMachine(
+            compute_pb2.DeleteMachineRequest(name=self.machine_name(machine_id))
+        )
+        longrunning.wait(self.operations, operation.name, timeout)
