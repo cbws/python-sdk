@@ -25,6 +25,21 @@ class Token:
         now = now or datetime.now(timezone.utc)
         return now < self.expiry - EXPIRY_DELTA
 
+    def authorization(self) -> str:
+        """The value of the Authorization header that carries the token.
+
+        The scheme is spelled the way servers match it, whatever case the
+        token endpoint answered in. CBWS Accounts answers "bearer", and the
+        mesh only reads a token after "Bearer ", so a token sent as "bearer"
+        reaches it without an identity and is refused. An empty type is a
+        bearer token, as in the Go SDK.
+        """
+        scheme = _SCHEMES.get(self.token_type.lower(), self.token_type) or "Bearer"
+        return f"{scheme} {self.access_token}"
+
+
+_SCHEMES = {"bearer": "Bearer", "mac": "MAC", "basic": "Basic"}
+
 
 class TokenSource(Protocol):
     def token(self) -> Token: ...

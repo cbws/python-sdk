@@ -72,7 +72,13 @@ class Client:
                 return
 
     def get_machine(self, machine_id: str) -> machine_pb2.Machine | None:
-        """Returns the machine, or None when the project has no such machine."""
+        """Returns the machine, or None when the API answers NOT_FOUND.
+
+        The Compute API answers a get for a machine that does not exist with
+        PERMISSION_DENIED, so that a get does not reveal whether a machine
+        exists. That error is raised, not turned into None. To find out
+        whether a machine exists, look for it in list_machines.
+        """
         try:
             machine: machine_pb2.Machine = self.compute.GetMachine(
                 compute_pb2.GetMachineRequest(name=self.machine_name(machine_id))

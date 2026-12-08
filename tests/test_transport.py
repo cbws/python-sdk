@@ -20,6 +20,15 @@ def test_plugin_sends_the_token_and_api_client() -> None:
     assert dict(metadata)[API_CLIENT_HEADER].startswith("lang-python/")
 
 
+def test_plugin_spells_the_scheme_as_servers_match_it() -> None:
+    # CBWS Accounts answers token_type "bearer"; the mesh reads only "Bearer ".
+    for token_type in ("bearer", "BEARER", ""):
+        metadata, _ = call(_TokenAuth(StaticTokenSource(Token("abc", token_type=token_type))))
+        assert dict(metadata)["authorization"] == "Bearer abc"
+    metadata, _ = call(_TokenAuth(StaticTokenSource(Token("abc", token_type="DPoP"))))
+    assert dict(metadata)["authorization"] == "DPoP abc"
+
+
 def test_plugin_hands_a_token_failure_to_grpc() -> None:
     class Failing:
         def token(self) -> Token:

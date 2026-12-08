@@ -50,7 +50,7 @@ class _TokenAuth(grpc.AuthMetadataPlugin):  # type: ignore[misc]
             return
         callback(
             (
-                ("authorization", f"{token.token_type} {token.access_token}"),
+                ("authorization", token.authorization()),
                 (API_CLIENT_HEADER, API_CLIENT),
             ),
             None,
