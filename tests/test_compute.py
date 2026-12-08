@@ -23,6 +23,7 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
         self.operations: dict[str, operations_pb2.Operation] = {}
         self.list_requests: list[compute_pb2.ListMachinesRequest] = []
         self.idempotency_keys: list[str] = []
+        self.respond_with_machine = False
 
     def ListMachines(self, request: Any, context: Any) -> compute_pb2.ListMachinesResponse:  # noqa: N802
         self.list_requests.append(request)
@@ -57,9 +58,16 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
         machine.name = f"{request.parent}/machines/{request.machine_id}"
         machine.address = "192.0.2.10"
         self.machines[machine.name] = machine
+        # As the real service does: an empty response, and the machine in the
+        # metadata. respond_with_machine sends what the API annotation names.
         response = any_pb2.Any()
-        response.Pack(machine)
-        return self._operation(f"operations/create-{request.machine_id}", response)
+        metadata = any_pb2.Any()
+        if self.respond_with_machine:
+            response.Pack(machine)
+        else:
+            response.Pack(compute_pb2.CreateMachineResponse())
+            metadata.Pack(compute_pb2.CreateMachineMetadata(machine=machine))
+        return self._operation(f"operations/create-{request.machine_id}", response, metadata)
 
     def DeleteMachine(self, request: Any, context: Any) -> operations_pb2.Operation:  # noqa: N802
         self._require_idempotency_key(context)
@@ -68,10 +76,14 @@ class FakeCompute(compute_pb2_grpc.ComputeServiceServicer):  # type: ignore[misc
             f"operations/delete-{request.name.rsplit('/', 1)[-1]}", any_pb2.Any()
         )
 
-    def _operation(self, name: str, response: any_pb2.Any) -> operations_pb2.Operation:
+    def _operation(
+        self, name: str, response: any_pb2.Any, metadata: any_pb2.Any | None = None
+    ) -> operations_pb2.Operation:
         # The operation is pending when returned and done on the first wait,
         # so a client that does not wait would see no result.
-        self.operations[name] = operations_pb2.Operation(name=name, done=True, response=response)
+        self.operations[name] = operations_pb2.Operation(
+            name=name, done=True, response=response, metadata=metadata
+        )
         return operations_pb2.Operation(name=name)
 
 
@@ -133,6 +145,24 @@ def test_create_machine_waits_for_the_operation(
     assert machine.address == "192.0.2.10"
     assert server[1].waits == 1
     assert client.get_machine("web") == machine
+
+
+def test_create_machine_accepts_a_machine_in_the_response(
+    client: Client, server: tuple[FakeCompute, FakeOperations, grpc.Channel]
+) -> None:
+    server[0].respond_with_machine = True
+    machine = client.create_machine("web", machine_pb2.Machine(type="g2.1"))
+    assert machine.address == "192.0.2.10"
+
+
+def test_created_machine_must_be_somewhere() -> None:
+    from cbws.sdk.compute.v1alpha1.client import _created_machine
+
+    response = any_pb2.Any()
+    response.Pack(compute_pb2.CreateMachineResponse())
+    operation = operations_pb2.Operation(name="op", done=True, response=response)
+    with pytest.raises(TypeError, match="finished without the machine"):
+        _created_machine(operation)
 
 
 def test_delete_machine_waits_for_the_operation(

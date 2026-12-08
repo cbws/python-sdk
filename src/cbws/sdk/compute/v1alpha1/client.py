@@ -6,7 +6,7 @@ from types import TracebackType
 
 import grpc
 from cbws.compute.v1alpha1 import compute_pb2, compute_pb2_grpc, machine_pb2
-from google.longrunning import operations_pb2_grpc
+from google.longrunning import operations_pb2, operations_pb2_grpc
 
 from cbws.sdk import longrunning
 from cbws.sdk.transport import ClientOptions, create_channel
@@ -110,7 +110,7 @@ class Client:
             metadata=_idempotency(idempotency_key),
         )
         done = longrunning.wait(self.operations, operation.name, timeout)
-        return longrunning.result(done, machine_pb2.Machine())
+        return _created_machine(done)
 
     def delete_machine(
         self,
@@ -134,3 +134,23 @@ IDEMPOTENCY_KEY_HEADER = "idempotency-key"
 
 def _idempotency(key: str | None) -> tuple[tuple[str, str], ...]:
     return ((IDEMPOTENCY_KEY_HEADER, key or str(uuid.uuid4())),)
+
+
+def _created_machine(operation: operations_pb2.Operation) -> machine_pb2.Machine:
+    """The machine a finished CreateMachine operation created.
+
+    The service answers with an empty CreateMachineResponse and puts the
+    machine in the operation's CreateMachineMetadata, which is where the CLI
+    reads it too. A Machine in the response, which the API's annotation
+    names, is used when the service sends one.
+    """
+    machine = machine_pb2.Machine()
+    if operation.response.Is(machine.DESCRIPTOR):
+        return longrunning.result(operation, machine)
+    metadata = compute_pb2.CreateMachineMetadata()
+    if operation.metadata.Unpack(metadata) and metadata.HasField("machine"):
+        return metadata.machine
+    raise TypeError(
+        f"operation {operation.name} finished without the machine it created: it responded "
+        f"with {operation.response.type_url or 'nothing'} and its metadata names none"
+    )
